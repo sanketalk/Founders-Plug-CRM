@@ -79,11 +79,21 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
 
     const {
       data: { subscription },
-    } = supabase.auth.onAuthStateChange(async (_event, s) => {
+    } = supabase.auth.onAuthStateChange(async (event, s) => {
       if (!mounted) return;
-      setSession(s);
-      setUser(s?.user ?? null);
-      await loadEmployee(s?.user ?? null);
+      // Avoid resetting app state / forms when switching browser tabs refreshes the token
+      if (event === 'TOKEN_REFRESHED') {
+        setSession(s);
+        return;
+      }
+      setSession((prev) => (prev?.access_token === s?.access_token ? prev : s));
+      setUser((prev) => (prev?.id === s?.user?.id ? prev : s?.user ?? null));
+      if (event === 'SIGNED_OUT') {
+        setEmployee(null);
+        setAuthError(null);
+      } else if (event === 'SIGNED_IN' || event === 'USER_UPDATED' || event === 'INITIAL_SESSION') {
+        await loadEmployee(s?.user ?? null);
+      }
       if (mounted) setLoading(false);
     });
 

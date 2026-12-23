@@ -1,10 +1,30 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import { AlertTriangle } from 'lucide-react';
 import { Modal, FieldLabel, inputCls, selectCls } from './ui';
 import { useAuth } from '../context/AuthContext';
 import { useCRM } from '../context/CRMDataContext';
 import { LEAD_SOURCES, PIPELINE_STAGES, SERVICES } from '../types/crm';
 import type { Lead, LeadStatus } from '../types/crm';
+
+const DRAFT_KEY = 'fp_crm_new_lead_draft_v1';
+
+const getEmptyForm = (assignedTo: string) => ({
+  business_name: '',
+  contact_person: '',
+  phone: '',
+  whatsapp: '',
+  email: '',
+  business_category: '',
+  business_location: '',
+  website_url: '',
+  lead_source: 'Outbound Call',
+  assigned_to: assignedTo,
+  status: 'New Lead' as LeadStatus,
+  potential_value: '25000',
+  service_interested: SERVICES[0],
+  next_follow_up_date: '',
+  notes: '',
+});
 
 export const LeadModal: React.FC<{
   open: boolean;
@@ -14,27 +34,21 @@ export const LeadModal: React.FC<{
   const { employee } = useAuth();
   const { employees, leads, createLead, updateLead } = useCRM();
 
-  const [form, setForm] = useState({
-    business_name: '',
-    contact_person: '',
-    phone: '',
-    whatsapp: '',
-    email: '',
-    business_category: '',
-    business_location: '',
-    website_url: '',
-    lead_source: 'Outbound Call',
-    assigned_to: employee?.id || '',
-    status: 'New Lead' as LeadStatus,
-    potential_value: '25000',
-    service_interested: SERVICES[0],
-    next_follow_up_date: '',
-    notes: '',
-  });
+  const [form, setForm] = useState(() => getEmptyForm(employee?.id || ''));
   const [saving, setSaving] = useState(false);
   const [formError, setFormError] = useState<string | null>(null);
+  const prevKeyRef = useRef<string | null>(null);
 
+  // Only initialize/reset form when modal opens or switches between different leads
   useEffect(() => {
+    if (!open) {
+      prevKeyRef.current = null;
+      return;
+    }
+    const key = editing ? `edit:${editing.id}` : 'new';
+    if (prevKeyRef.current === key) return;
+    prevKeyRef.current = key;
+
     if (editing) {
       setForm({
         business_name: editing.business_name,
@@ -56,26 +70,40 @@ export const LeadModal: React.FC<{
         notes: editing.notes || '',
       });
     } else {
-      setForm({
-        business_name: '',
-        contact_person: '',
-        phone: '',
-        whatsapp: '',
-        email: '',
-        business_category: '',
-        business_location: '',
-        website_url: '',
-        lead_source: 'Outbound Call',
-        assigned_to: employee?.id || '',
-        status: 'New Lead',
-        potential_value: '25000',
-        service_interested: SERVICES[0],
-        next_follow_up_date: '',
-        notes: '',
-      });
+      // Restore in-progress new-lead draft if present
+      try {
+        const raw = sessionStorage.getItem(DRAFT_KEY);
+        if (raw) {
+          const parsed = JSON.parse(raw);
+          setForm({ ...getEmptyForm(employee?.id || ''), ...parsed });
+          setFormError(null);
+          return;
+        }
+      } catch {
+        // ignore storage parse errors
+      }
+      setForm(getEmptyForm(employee?.id || ''));
     }
     setFormError(null);
-  }, [editing, open, employee]);
+  }, [open, editing, employee?.id]);
+
+  // Persist new-lead draft across tab switches / background tab reloads
+  useEffect(() => {
+    if (!open || editing) return;
+    try {
+      sessionStorage.setItem(DRAFT_KEY, JSON.stringify(form));
+    } catch {
+      // ignore storage quota errors
+    }
+  }, [form, open, editing]);
+
+  const clearDraft = () => {
+    try {
+      sessionStorage.removeItem(DRAFT_KEY);
+    } catch {
+      // ignore
+    }
+  };
 
   // Duplicate detection by phone or email
   const cleanPhone = form.phone.replace(/\D/g, '');
@@ -118,7 +146,15 @@ export const LeadModal: React.FC<{
 
     const ok = editing ? await updateLead(editing.id, payload) : Boolean(await createLead(payload));
     setSaving(false);
-    if (ok) onClose();
+    if (ok) {
+      if (!editing) clearDraft();
+      onClose();
+    }
+  };
+
+  const handleCancel = () => {
+    if (!editing) clearDraft();
+    onClose();
   };
 
   return (
@@ -126,7 +162,7 @@ export const LeadModal: React.FC<{
       open={open}
       onClose={onClose}
       title={editing ? 'Edit Lead' : 'Add New Lead'}
-      subtitle="Capture complete business & deal details for your sales pipeline."
+      subtitle="Capture complete business & deal details — drafts auto-save while you type."
       maxWidth="max-w-2xl"
     >
       <form onSubmit={handleSubmit} className="space-y-4">
@@ -302,7 +338,7 @@ export const LeadModal: React.FC<{
         <div className="flex items-center justify-end gap-2 pt-2">
           <button
             type="button"
-            onClick={onClose}
+            onClick={handleCancel}
             className="px-5 py-2.5 rounded-full bg-[#F4F1EA] text-xs font-bold text-[#141414] cursor-pointer"
           >
             Cancel
